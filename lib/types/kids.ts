@@ -2,14 +2,34 @@ export type ParentStatus = "active" | "pending";
 
 export type ParentRole = "Mamá" | "Papá" | "Tutor/a";
 
+export type RelationshipType = "mother" | "father" | "guardian";
+
 export type Parent = {
-  id: string;
+  id: string; // uuid de public.users (activo) o de public.invitations (pendiente)
   name: string;
   initial: string;
   avatarBg: string;
-  role: string; // "Mamá" | "Papá" | "Tutor/a"
-  status: ParentStatus;
-  email?: string; // opcional: los mocks de padres no lo tienen
+  role: string; // etiqueta visible: "Mamá" | "Papá" | "Tutor/a"
+  status: ParentStatus; // "active" | "pending"
+  email?: string; // solo las invitaciones pendientes lo tienen
+};
+
+/** Fila de `parent_children` con el perfil embebido. */
+export type LinkedParentRow = {
+  parent_id: string;
+  relationship: RelationshipType;
+  users:
+    | { id: string; full_name: string }
+    | { id: string; full_name: string }[]
+    | null;
+};
+
+/** Fila de `invitations` pendiente. */
+export type PendingInvitationRow = {
+  id: string;
+  full_name: string;
+  email: string;
+  relationship: RelationshipType;
 };
 
 export type Kid = {

@@ -1,11 +1,20 @@
-import type {
-  LinkParentFieldErrors,
-  LinkParentFormValues,
-  Parent,
-  ParentRole,
+import {
+  type LinkParentFieldErrors,
+  type LinkParentFormValues,
+  type LinkedParentRow,
+  type Parent,
+  type ParentRole,
+  type PendingInvitationRow,
+  type RelationshipType,
 } from "./types/kids";
 
 export const PARENT_ROLES: readonly ParentRole[] = ["Mamá", "Papá", "Tutor/a"];
+
+export const RELATIONSHIP_LABELS: Record<RelationshipType, ParentRole> = {
+  mother: "Mamá",
+  father: "Papá",
+  guardian: "Tutor/a",
+};
 
 // 5 caracteres sin ambigüedades (sin 0/O, 1/I/L).
 const INVITATION_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -23,8 +32,8 @@ const PARENT_AVATAR_ROTATION = [
 ] as const;
 
 /**
- * Código de invitación de 5 caracteres alfanuméricos, generado en cada
- * apertura del modal. No se persiste.
+ * Código de invitación de 5 caracteres alfanuméricos. Se persiste en
+ * `public.invitations` y viaja por correo; lo genera la Server Action.
  */
 export function generateInvitationCode(): string {
   let code = "";
@@ -34,6 +43,31 @@ export function generateInvitationCode(): string {
     );
   }
   return code;
+}
+
+/** Trim + minúsculas: el formato que exige `invitations_email_normalized`. */
+export function normalizeEmail(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+/** Mismo regex que usa la validación del modal y la activación. */
+export function isValidEmail(value: string): boolean {
+  return EMAIL_PATTERN.test(value.trim());
+}
+
+export function relationshipLabel(value: RelationshipType): ParentRole {
+  return RELATIONSHIP_LABELS[value];
+}
+
+export function relationshipFromLabel(value: ParentRole): RelationshipType {
+  switch (value) {
+    case "Mamá":
+      return "mother";
+    case "Papá":
+      return "father";
+    default:
+      return "guardian";
+  }
 }
 
 /**
@@ -55,9 +89,9 @@ export function validateLinkParent(
   } else if (!EMAIL_PATTERN.test(email)) {
     errors.email = "El email no es válido";
   } else {
-    const normalized = email.toLowerCase();
+    const normalized = normalizeEmail(email);
     const alreadyLinked = existingParents.some(
-      (parent) => parent.email?.trim().toLowerCase() === normalized,
+      (parent) => normalizeEmail(parent.email ?? "") === normalized,
     );
     if (alreadyLinked) {
       errors.email = "Este email ya está vinculado";
@@ -71,44 +105,55 @@ export function validateLinkParent(
   return errors;
 }
 
-function slugify(name: string): string {
-  return name
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+/**
+ * Hash determinístico del UUID para elegir el avatar sin persistir cosmética.
+ */
+function avatarForId(id: string): string {
+  let hash = 0;
+  for (let index = 0; index < id.length; index++) {
+    hash = (hash * 31 + id.charCodeAt(index)) >>> 0;
+  }
+
+  return PARENT_AVATAR_ROTATION[hash % PARENT_AVATAR_ROTATION.length];
 }
 
-function uniqueId(base: string, existing: Parent[]): string {
-  const taken = new Set(existing.map((parent) => parent.id));
-  if (!taken.has(base)) return base;
-  let suffix = 2;
-  while (taken.has(`${base}-${suffix}`)) suffix++;
-  return `${base}-${suffix}`;
+function profileFrom(row: LinkedParentRow["users"]): { full_name: string } | null {
+  const profile = Array.isArray(row) ? row[0] : row;
+  return profile ?? null;
 }
 
 /**
- * Construye el Parent en memoria a partir de un form ya validado.
- * Solo se llama si validateLinkParent devolvió {}.
+ * Fila de `parent_children` → Parent activo de la UI. Devuelve null si el
+ * perfil embebido no vino (RLS o fila huérfana).
  */
-export function buildParent(
-  values: LinkParentFormValues,
-  existingParents: Parent[],
-): Parent {
-  const name = values.name.trim();
+export function toLinkedParent(row: LinkedParentRow): Parent | null {
+  const profile = profileFrom(row.users);
+  if (!profile) return null;
+
+  const name = profile.full_name.trim();
+  if (!name) return null;
 
   return {
-    id: uniqueId(`parent-${slugify(name) || "padre"}`, existingParents),
+    id: row.parent_id,
     name,
     initial: name.charAt(0).toUpperCase(),
-    avatarBg:
-      PARENT_AVATAR_ROTATION[
-        existingParents.length % PARENT_AVATAR_ROTATION.length
-      ],
-    role: values.role,
+    avatarBg: avatarForId(row.parent_id),
+    role: relationshipLabel(row.relationship),
+    status: "active",
+  };
+}
+
+/** Fila de `invitations` pendiente → Parent pendiente de la UI. */
+export function toPendingParent(row: PendingInvitationRow): Parent {
+  const name = row.full_name.trim();
+
+  return {
+    id: row.id,
+    name,
+    initial: name.charAt(0).toUpperCase(),
+    avatarBg: avatarForId(row.id),
+    role: relationshipLabel(row.relationship),
     status: "pending",
-    email: values.email.trim().toLowerCase(),
+    email: row.email,
   };
 }
