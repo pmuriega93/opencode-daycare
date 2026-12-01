@@ -8,7 +8,7 @@ import { IconAlertTriangle, IconChevronLeft, IconSun } from "@/components/ui/Ico
 import { ParentRow } from "@/components/kids/ParentRow";
 import { AgeDisplay } from "@/components/kids/AgeDisplay";
 import { LinkParentDialog } from "@/components/kids/LinkParentDialog";
-import type { Kid, Parent } from "@/lib/types/kids";
+import type { Kid } from "@/lib/types/kids";
 import { formatBirthdate } from "@/lib/types/kids";
 
 type KidProfileProps = {
@@ -16,8 +16,6 @@ type KidProfileProps = {
 };
 
 export function KidProfile({ kid }: KidProfileProps) {
-  // Alta en memoria: se pierde al recargar (por diseño, SPEC 05).
-  const [parents, setParents] = useState<Parent[]>(kid.parents);
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
   const birthdateFormatted = formatBirthdate(kid.birthdate);
   const hasAllergyInfo =
@@ -116,7 +114,7 @@ export function KidProfile({ kid }: KidProfileProps) {
               PADRES VINCULADOS
             </div>
             <div className="flex flex-col gap-3.5">
-              {parents.map((parent) => (
+              {kid.parents.map((parent) => (
                 <ParentRow key={parent.id} parent={parent} />
               ))}
               <button
@@ -149,10 +147,10 @@ export function KidProfile({ kid }: KidProfileProps) {
 
       <LinkParentDialog
         open={linkDialogOpen}
+        childId={kid.id}
         kidName={kid.name}
-        parents={parents}
+        parents={kid.parents}
         onClose={() => setLinkDialogOpen(false)}
-        onAdd={(parent) => setParents((prev) => [...prev, parent])}
       />
     </>
   );

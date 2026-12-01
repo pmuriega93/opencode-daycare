@@ -27,7 +27,7 @@ export default function LoginPage({ searchParams }: LoginPageProps) {
   return (
     <div className="grid min-h-screen bg-canvas-soft lg:grid-cols-[1.05fr_1fr]">
       <BrandPanel />
-      <div className="flex items-center justify-center p-6 sm:p-10">
+      <main className="flex items-center justify-center p-6 sm:p-10">
         <Suspense
           fallback={
             <LoginForm defaultEmail={loginDefaults.email} nextPath={null} />
@@ -35,7 +35,7 @@ export default function LoginPage({ searchParams }: LoginPageProps) {
         >
           <LoginFormWithParams searchParams={searchParams} />
         </Suspense>
-      </div>
+      </main>
     </div>
   );
 }

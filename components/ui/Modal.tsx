@@ -7,6 +7,8 @@ type ModalProps = {
   onClose: () => void;
   title: string;
   size?: "sm" | "md" | "lg";
+  /** Si es false, Esc y el backdrop no cierran el modal (p. ej. mientras envía). */
+  dismissible?: boolean;
   children: ReactNode;
 };
 
@@ -21,6 +23,7 @@ export function Modal({
   onClose,
   title,
   size = "md",
+  dismissible = true,
   children,
 }: ModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -61,9 +64,12 @@ export function Modal({
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
+      onCancel={(event) => {
+        if (!dismissible) event.preventDefault();
+      }}
       onClick={(event) => {
         // Los clicks sobre el ::backdrop tienen como target el <dialog>.
-        if (event.target === event.currentTarget) {
+        if (dismissible && event.target === event.currentTarget) {
           onCloseRef.current();
         }
       }}

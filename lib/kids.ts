@@ -3,6 +3,7 @@ import type {
   AddKidFormValues,
   ChildRow,
   Kid,
+  Parent,
 } from "./types/kids";
 
 const BIRTHDATE_PATTERN = /^(\d{2})\/(\d{2})\/(\d{4})$/;
@@ -134,9 +135,10 @@ function avatarForId(id: string): (typeof AVATAR_ROTATION)[number] {
 
 /**
  * Adapta una fila de `public.children` (con la sala embebida) al shape `Kid`
- * que ya consumen `KidCard`, `KidsList` y `KidProfile`.
+ * que ya consumen `KidCard`, `KidsList` y `KidProfile`. Los padres vienen de
+ * `public.parent_children` + `public.invitations`.
  */
-export function toKidView(row: ChildRow): Kid {
+export function toKidView(row: ChildRow, parents: Parent[] = []): Kid {
   const room = Array.isArray(row.rooms) ? row.rooms[0] : row.rooms;
   const avatar = avatarForId(row.id);
   const name = row.full_name.trim();
@@ -152,7 +154,7 @@ export function toKidView(row: ChildRow): Kid {
     entryDate: formatMonthYear(row.enrolled_at),
     allergies: row.allergy_tags.map(allergyTagLabel),
     notes: row.medical_notes?.trim() || undefined,
-    parents: [],
+    parents,
   };
 }
 
