@@ -10,6 +10,9 @@ type FormFieldProps = {
   onChange?: (value: string) => void;
   placeholder?: string;
   error?: string;
+  invalid?: boolean;
+  describedBy?: string;
+  required?: boolean;
   textarea?: boolean;
   rows?: number;
   autoFocus?: boolean;
@@ -28,6 +31,9 @@ export function FormField({
   onChange,
   placeholder,
   error,
+  invalid = false,
+  describedBy,
+  required = false,
   textarea = false,
   rows = 4,
   autoFocus = false,
@@ -37,6 +43,10 @@ export function FormField({
 }: FormFieldProps) {
   const id = useId();
   const errorId = `${id}-error`;
+  const isInvalid = Boolean(error) || invalid;
+  const describedByIds = [error ? errorId : null, describedBy]
+    .filter(Boolean)
+    .join(" ");
 
   const handleChange = (
     event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
@@ -44,7 +54,7 @@ export function FormField({
     onChange?.(event.target.value);
   };
 
-  const fieldClass = `w-full rounded-[14px] border-[1.5px] bg-white px-4 py-[14px] text-[15px] text-text outline-none placeholder:text-[#B6A99B] ${
+  const fieldClass = `w-full rounded-[14px] border-[1.5px] bg-white px-4 py-[14px] text-[15px] text-text placeholder:text-text-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-2 ${
     error ? "border-accent" : "border-line-input"
   } ${inputClassName}`;
 
@@ -53,8 +63,9 @@ export function FormField({
     name,
     autoComplete,
     placeholder,
-    "aria-invalid": error ? true : undefined,
-    "aria-describedby": error ? errorId : undefined,
+    required,
+    "aria-invalid": isInvalid ? true : undefined,
+    "aria-describedby": describedByIds || undefined,
     "data-autofocus": autoFocus ? "" : undefined,
     value,
     defaultValue: value === undefined ? defaultValue : undefined,
@@ -64,7 +75,7 @@ export function FormField({
   return (
     <label htmlFor={id} className={`block ${className}`}>
       <span
-        className={`mb-2 block text-[12px] tracking-[0.7px] text-muted ${
+        className={`mb-2 block text-[12px] tracking-[0.7px] text-text-3 ${
           labelClassName || "font-bold"
         }`}
       >

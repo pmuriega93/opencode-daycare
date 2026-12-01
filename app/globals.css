@@ -29,6 +29,12 @@
   box-sizing: border-box;
 }
 
+/* Foco visible consistente en todos los controles (WCAG 2.4.7 / 2.4.11). */
+:where(a, button, input, textarea, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid #C5503A;
+  outline-offset: 2px;
+}
+
 html,
 body {
   margin: 0;
