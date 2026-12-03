@@ -7,56 +7,115 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from "react";
+import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/Modal";
 import { FormField } from "@/components/ui/FormField";
+import { SelectField } from "@/components/ui/SelectField";
 import { IconClose, IconPlus } from "@/components/ui/Icons";
 import { useFeed } from "@/components/feed/FeedProvider";
-import { kids as mockKids } from "@/lib/mocks/kids";
-import { buildPost, POST_TYPES, roomKids, validateNewPost } from "@/lib/posts";
+import { createClient } from "@/utils/supabase/client";
+import { preparePostPhoto, uploadPostPhoto } from "@/lib/post-images";
+import { createPost } from "@/lib/posts-actions";
+import {
+  MAX_POST_PHOTOS,
+  POST_PHOTOS_BUCKET,
+  POST_TYPES,
+  validateNewPost,
+} from "@/lib/posts";
 import type {
+  ComposerData,
+  ComposerKid,
   NewPostFieldErrors,
   NewPostFormValues,
   NewPostRecipient,
-  PostPhoto,
 } from "@/lib/types/feed";
 
-const ROOM_KIDS = roomKids(mockKids);
-
-const INITIAL_RECIPIENT: NewPostRecipient = ROOM_KIDS.length
-  ? `kid:${ROOM_KIDS[0].id}`
-  : "room";
-
-const INITIAL_VALUES: NewPostFormValues = {
-  recipients: [INITIAL_RECIPIENT],
-  type: "meal",
-  text: "",
-  photos: [],
+type CreatePostDialogProps = {
+  composer: ComposerData | null;
+  daycareId: string | null;
 };
 
-export function CreatePostDialog() {
+function roomKids(composer: ComposerData, roomId: string): ComposerKid[] {
+  return composer.kids.filter((kid) => kid.roomId === roomId);
+}
+
+function initialValues(composer: ComposerData): NewPostFormValues {
+  const room =
+    composer.rooms.find((item) => item.name === "Soles") ??
+    composer.rooms[0] ??
+    null;
+  const kids = room ? roomKids(composer, room.id) : [];
+
+  return {
+    roomId: room?.id ?? "",
+    recipients: kids.length ? [`kid:${kids[0].id}`] : ["room"],
+    type: "meal",
+    text: "",
+    photos: [],
+  };
+}
+
+export function CreatePostDialog({
+  composer,
+  daycareId,
+}: CreatePostDialogProps) {
   const { isComposerOpen, closeComposer } = useFeed();
+  const [isPublishing, setIsPublishing] = useState(false);
+
+  const handleClose = () => {
+    setIsPublishing(false);
+    closeComposer();
+  };
 
   return (
     <Modal
       open={isComposerOpen}
-      onClose={closeComposer}
+      onClose={handleClose}
       title="Nueva publicación"
       size="lg"
+      dismissible={!isPublishing}
     >
-      {/* Remontar el form en cada apertura resetea values, errores y fotos. */}
-      {isComposerOpen && <CreatePostForm />}
+      {composer === null ? (
+        <div className="px-4 py-10 text-center text-[15px] font-bold text-muted sm:px-[26px]">
+          Cargando…
+        </div>
+      ) : (
+        isComposerOpen && (
+          <CreatePostForm
+            composer={composer}
+            daycareId={daycareId}
+            isPublishing={isPublishing}
+            setIsPublishing={setIsPublishing}
+          />
+        )
+      )}
     </Modal>
   );
 }
 
-function CreatePostForm() {
-  const { addPost, closeComposer, notify } = useFeed();
-  const [values, setValues] = useState<NewPostFormValues>(INITIAL_VALUES);
+type CreatePostFormProps = {
+  composer: ComposerData;
+  daycareId: string | null;
+  isPublishing: boolean;
+  setIsPublishing: (value: boolean) => void;
+};
+
+function CreatePostForm({
+  composer,
+  daycareId,
+  isPublishing,
+  setIsPublishing,
+}: CreatePostFormProps) {
+  const { closeComposer, notify } = useFeed();
+  const router = useRouter();
+  const [values, setValues] = useState<NewPostFormValues>(() =>
+    initialValues(composer),
+  );
   const [errors, setErrors] = useState<NewPostFieldErrors>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isPreparing, setIsPreparing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const photosRef = useRef<PostPhoto[]>([]);
-  // Evita revocar los object URLs de fotos ya publicadas al desmontar.
-  const keepPhotosRef = useRef(false);
+  const photosRef = useRef(values.photos);
 
   useEffect(() => {
     photosRef.current = values.photos;
@@ -64,21 +123,43 @@ function CreatePostForm() {
 
   useEffect(() => {
     return () => {
-      if (keepPhotosRef.current) return;
       for (const photo of photosRef.current) {
-        if (photo.src) URL.revokeObjectURL(photo.src);
+        URL.revokeObjectURL(photo.previewUrl);
       }
     };
   }, []);
 
-  const setText = (text: string) => {
-    setValues((prev) => ({ ...prev, text }));
+  const selectedRoom =
+    composer.rooms.find((room) => room.id === values.roomId) ?? null;
+  const kids = selectedRoom ? roomKids(composer, selectedRoom.id) : [];
+  const livePhotosError = validateNewPost(values, composer.kids).photos;
+  const consentBlocked = Boolean(livePhotosError) && values.photos.length > 0;
+
+  const clearError = (field: keyof NewPostFieldErrors) => {
     setErrors((prev) => {
-      if (prev.text === undefined) return prev;
+      if (prev[field] === undefined) return prev;
       const next = { ...prev };
-      delete next.text;
+      delete next[field];
       return next;
     });
+  };
+
+  const setText = (text: string) => {
+    setValues((prev) => ({ ...prev, text }));
+    clearError("text");
+    setFormError(null);
+  };
+
+  const handleRoomChange = (roomId: string) => {
+    const nextKids = roomKids(composer, roomId);
+    setValues((prev) => ({
+      ...prev,
+      roomId,
+      recipients: nextKids.length ? [`kid:${nextKids[0].id}`] : ["room"],
+    }));
+    clearError("room");
+    clearError("photos");
+    setFormError(null);
   };
 
   const toggleRecipient = (recipient: NewPostRecipient) => {
@@ -107,48 +188,134 @@ function CreatePostForm() {
         ],
       };
     });
+    clearError("photos");
+    setFormError(null);
   };
 
-  const removePhoto = (src: string | undefined) => {
-    if (src) URL.revokeObjectURL(src);
+  const removePhoto = (previewUrl: string) => {
+    URL.revokeObjectURL(previewUrl);
     setValues((prev) => ({
       ...prev,
-      photos: prev.photos.filter((photo) => photo.src !== src),
+      photos: prev.photos.filter((photo) => photo.previewUrl !== previewUrl),
     }));
+    clearError("photos");
+    setFormError(null);
   };
 
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
-    setValues((prev) => ({
-      ...prev,
-      photos: [
-        ...prev.photos,
-        { alt: file.name, src: URL.createObjectURL(file) },
-      ],
-    }));
+
+    if (values.photos.length >= MAX_POST_PHOTOS) {
+      setErrors((prev) => ({
+        ...prev,
+        photos: "Podés adjuntar hasta 4 fotos",
+      }));
+      return;
+    }
+
+    setIsPreparing(true);
+    setFormError(null);
+
+    try {
+      const prepared = await preparePostPhoto(file);
+      setValues((prev) => ({
+        ...prev,
+        photos: [...prev.photos, prepared],
+      }));
+      clearError("photos");
+    } catch (error) {
+      setErrors((prev) => ({
+        ...prev,
+        photos:
+          error instanceof Error
+            ? error.message
+            : "La imagen no es válida o supera los 8 MB.",
+      }));
+    } finally {
+      setIsPreparing(false);
+    }
   };
 
   const handleCancel = () => {
+    if (isPublishing) return;
     for (const photo of values.photos) {
-      if (photo.src) URL.revokeObjectURL(photo.src);
+      URL.revokeObjectURL(photo.previewUrl);
     }
-    keepPhotosRef.current = true;
     closeComposer();
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const nextErrors = validateNewPost(values);
-    if (nextErrors.text) {
+    if (isPublishing || isPreparing) return;
+
+    const nextErrors = validateNewPost(values, composer.kids);
+    if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
       return;
     }
-    keepPhotosRef.current = true;
-    addPost(buildPost(values, ROOM_KIDS, new Date()));
-    closeComposer();
-    notify("Publicación creada");
+
+    if (!daycareId) {
+      setFormError("No pudimos identificar tu guardería. Recargá la página.");
+      return;
+    }
+
+    const childIds = values.recipients
+      .filter((recipient) => recipient !== "room")
+      .map((recipient) => recipient.slice("kid:".length));
+
+    setIsPublishing(true);
+    setFormError(null);
+
+    const supabase = createClient();
+    const postId = crypto.randomUUID();
+    const results = await Promise.allSettled(
+      values.photos.map((photo) =>
+        uploadPostPhoto(supabase, daycareId, postId, photo),
+      ),
+    );
+    const uploaded = results.flatMap((result) =>
+      result.status === "fulfilled" ? [result.value] : [],
+    );
+
+    if (results.some((result) => result.status === "rejected")) {
+      if (uploaded.length > 0) {
+        await supabase.storage
+          .from(POST_PHOTOS_BUCKET)
+          .remove(uploaded.map((photo) => photo.path));
+      }
+
+      setFormError("No pudimos subir las fotos. Intentá de nuevo.");
+      setIsPublishing(false);
+      return;
+    }
+
+    try {
+      const result = await createPost({
+        postId,
+        roomId: values.roomId,
+        type: values.type,
+        body: values.text,
+        childIds,
+        photos: uploaded,
+      });
+
+      if (result.status === "error") {
+        setErrors(result.errors);
+        setFormError(result.formError ?? null);
+        setIsPublishing(false);
+        return;
+      }
+
+      setIsPublishing(false);
+      closeComposer();
+      notify("Publicación creada");
+      router.refresh();
+    } catch {
+      setFormError("No pudimos publicar. Intentá de nuevo.");
+      setIsPublishing(false);
+    }
   };
 
   return (
@@ -157,24 +324,44 @@ function CreatePostForm() {
         <button
           type="button"
           onClick={handleCancel}
-          className="text-[15px] font-bold text-muted"
+          disabled={isPublishing}
+          className="text-[15px] font-bold text-muted disabled:opacity-50"
         >
           Cancelar
         </button>
         <span className="whitespace-nowrap font-fredoka text-[18px] font-semibold text-text">
           Nueva publicación
         </span>
-        <button type="submit" className="text-[15px] font-extrabold text-accent">
-          Publicar
+        <button
+          type="submit"
+          disabled={
+            isPublishing || isPreparing || consentBlocked
+          }
+          className="text-[15px] font-extrabold text-accent disabled:opacity-50"
+        >
+          {isPublishing ? "Publicando…" : "Publicar"}
         </button>
       </div>
 
       <div className="px-4 py-6 sm:px-[26px]">
+        <SelectField
+          label="SALA"
+          value={values.roomId}
+          onChange={handleRoomChange}
+          options={composer.rooms.map((room) => ({
+            value: room.id,
+            label: room.name,
+          }))}
+          placeholder="Elegí una sala"
+          error={errors.room}
+          className="mb-[18px]"
+        />
+
         <div className="mb-[10px] text-[12px] font-extrabold tracking-[0.7px] text-muted">
           PARA
         </div>
         <div className="mb-[22px] flex flex-wrap gap-[9px]">
-          {ROOM_KIDS.map((kid) => {
+          {kids.map((kid) => {
             const recipient = `kid:${kid.id}` as const;
             const selected = values.recipients.includes(recipient);
             return (
@@ -212,7 +399,7 @@ function CreatePostForm() {
                 : "border-line bg-surface text-text-3"
             }`}
           >
-            Toda la sala
+            Toda la sala {selectedRoom?.name ?? ""}
           </button>
         </div>
 
@@ -261,37 +448,43 @@ function CreatePostForm() {
           FOTOS
         </div>
         <div className="flex flex-wrap gap-3">
-          {values.photos.map((photo, index) => (
+          {values.photos.map((photo) => (
             <div
-              key={`${photo.src}-${index}`}
+              key={photo.previewUrl}
               className="relative h-24 w-24 overflow-hidden rounded-[14px] border border-line bg-[#F4ECE1]"
             >
-              {photo.src ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={photo.src}
-                  alt={photo.alt}
-                  className="h-full w-full object-cover"
-                />
-              ) : null}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={photo.previewUrl}
+                alt="Foto de la publicación"
+                className="h-full w-full object-cover"
+              />
               <button
                 type="button"
                 aria-label="Quitar foto"
-                onClick={() => removePhoto(photo.src)}
-                className="absolute right-1 top-1 flex h-[22px] w-[22px] items-center justify-center rounded-full bg-white/90 text-text shadow-[0_2px_6px_-2px_rgba(63,54,46,.5)]"
+                disabled={isPublishing}
+                onClick={() => removePhoto(photo.previewUrl)}
+                className="absolute right-1 top-1 flex h-[22px] w-[22px] items-center justify-center rounded-full bg-white/90 text-text shadow-[0_2px_6px_-2px_rgba(63,54,46,.5)] disabled:opacity-50"
               >
                 <IconClose size={13} strokeWidth={2.4} />
               </button>
             </div>
           ))}
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="flex h-24 w-24 flex-col items-center justify-center gap-[6px] rounded-[14px] border-[1.5px] border-dashed border-[#DBCDBA] bg-[#F4ECE1] text-[#B0A290]"
-          >
-            <IconPlus size={22} className="text-accent-2" />
-            <span className="text-[12px]">Agregar</span>
-          </button>
+          {isPreparing ? (
+            <div className="flex h-24 w-24 flex-col items-center justify-center gap-[6px] rounded-[14px] border-[1.5px] border-dashed border-[#DBCDBA] bg-[#F4ECE1] text-[#B0A290]">
+              <span className="text-[12px]">Preparando…</span>
+            </div>
+          ) : values.photos.length < MAX_POST_PHOTOS ? (
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isPublishing}
+              className="flex h-24 w-24 flex-col items-center justify-center gap-[6px] rounded-[14px] border-[1.5px] border-dashed border-[#DBCDBA] bg-[#F4ECE1] text-[#B0A290] disabled:opacity-50"
+            >
+              <IconPlus size={22} className="text-accent-2" />
+              <span className="text-[12px]">Agregar</span>
+            </button>
+          ) : null}
           <input
             ref={fileInputRef}
             type="file"
@@ -300,6 +493,18 @@ function CreatePostForm() {
             onChange={handleFileChange}
           />
         </div>
+
+        {(errors.photos ?? livePhotosError) && (
+          <p className="mt-2 text-[12.5px] font-bold text-accent" role="alert">
+            {errors.photos ?? livePhotosError}
+          </p>
+        )}
+
+        {formError && (
+          <p className="mt-4 text-[13px] font-bold text-accent" role="alert">
+            {formError}
+          </p>
+        )}
       </div>
     </form>
   );

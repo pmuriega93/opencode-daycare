@@ -1,7 +1,7 @@
 import { POST_TYPES } from "@/lib/posts";
-import type { ChipType } from "@/lib/types/feed";
+import type { PostType } from "@/lib/types/feed";
 
-type ChipProps = { type: ChipType; className?: string };
+type ChipProps = { type: PostType; className?: string };
 
 export function Chip({ type, className = "" }: ChipProps) {
   const meta = POST_TYPES.find((item) => item.value === type) ?? POST_TYPES[0];

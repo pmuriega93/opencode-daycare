@@ -1,14 +1,15 @@
 import type {
-  ChipType,
+  ComposerKid,
+  FeedKid,
+  FeedPost,
+  FeedPostGroup,
   NewPostFieldErrors,
   NewPostFormValues,
-  NewPostRecipient,
-  Post,
+  PostType,
 } from "./types/feed";
-import type { Kid } from "./types/kids";
 
 export type PostTypeMeta = {
-  value: ChipType;
+  value: PostType;
   label: string;
   chipLabel: string;
   softBg: string;
@@ -17,6 +18,13 @@ export type PostTypeMeta = {
   solidBg: string;
   solidText: string;
 };
+
+export const POST_PHOTOS_BUCKET = "post-photos";
+export const MAX_POST_PHOTOS = 4;
+export const MAX_PHOTO_BYTES = 8 * 1024 * 1024; // 8 MB
+export const PHOTO_MAX_SIDE = 1600;
+export const PHOTO_JPEG_QUALITY = 0.82;
+export const SIGNED_URL_TTL_SECONDS = 3600;
 
 // Única fuente de la paleta de tipos: la consumen `Chip` (variante "soft"
 // de la card) y el form de crear publicación (variante "solid").
@@ -93,11 +101,23 @@ export const POST_TYPES: readonly PostTypeMeta[] = [
   },
 ];
 
-const ROOM_NAME = "Soles";
+const MONTHS_UPPER = [
+  "ENE",
+  "FEB",
+  "MAR",
+  "ABR",
+  "MAY",
+  "JUN",
+  "JUL",
+  "AGO",
+  "SEP",
+  "OCT",
+  "NOV",
+  "DIC",
+] as const;
 
-/** Niños de la sala Soles, en el orden de los mocks. */
-export function roomKids(kids: Kid[]): Kid[] {
-  return kids.filter((kid) => kid.room === ROOM_NAME);
+function firstName(name: string): string {
+  return name.trim().split(/\s+/)[0] ?? "";
 }
 
 /** ["Mateo", "Sofía", "Benjamín"] → "Mateo, Sofía y Benjamín". */
@@ -106,84 +126,169 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} y ${names[names.length - 1]}`;
 }
 
-function firstName(kid: Kid): string {
-  return kid.name.split(" ")[0];
+/** ["Mateo Fernández", "Sofía Méndez"] → "Mateo y Sofía". */
+export function joinFirstNames(kids: FeedKid[]): string {
+  return joinNames(kids.map((kid) => firstName(kid.name)));
+}
+
+/** "Mateo y Sofía" | "Anuncio general" (sin niños etiquetados). */
+export function postTitle(post: Pick<FeedPost, "kids">): string {
+  if (post.kids.length === 0) return "Anuncio general";
+  return joinFirstNames(post.kids);
+}
+
+/** "Foto de Mateo" | "Foto de la publicación". */
+export function postAlt(post: Pick<FeedPost, "kids">): string {
+  const kid = post.kids[0];
+  return kid ? `Foto de ${firstName(kid.name)}` : "Foto de la publicación";
 }
 
 /**
- * ["kid:mateo-fernandez"]                  → "familia de Mateo"
- * ["kid:mateo-fernandez", "kid:sofia..."]  → "familias de Mateo y Sofía"
- * ["room"]                                 → "toda la sala"
+ * Sin niños  → "toda la sala Soles"
+ * Un niño    → "familia de Mateo"
+ * Dos o más  → "familias de Mateo y Sofía"
  */
 export function recipientLabel(
-  recipients: NewPostRecipient[],
-  kids: Kid[],
+  post: Pick<FeedPost, "kids" | "roomName">,
 ): string {
-  if (recipients.includes("room")) return "toda la sala";
-
-  const names = recipients.map((recipient) => {
-    const id = recipient.slice("kid:".length);
-    const kid = kids.find((item) => item.id === id);
-    return kid ? firstName(kid) : id;
-  });
-
-  if (names.length === 0) return "sin destinatario";
-  if (names.length === 1) return `familia de ${names[0]}`;
-  return `familias de ${joinNames(names)}`;
+  if (post.kids.length === 0) return `toda la sala ${post.roomName}`;
+  if (post.kids.length === 1) {
+    return `familia de ${firstName(post.kids[0].name)}`;
+  }
+  return `familias de ${joinFirstNames(post.kids)}`;
 }
 
-/** Solo la descripción es obligatoria. */
+/** Solo la descripción es obligatoria; las fotos respetan consentimiento. */
 export function validateNewPost(
   values: NewPostFormValues,
+  kids: ComposerKid[],
 ): NewPostFieldErrors {
   const errors: NewPostFieldErrors = {};
+
+  if (!values.roomId) {
+    errors.room = "Elegí una sala";
+  }
+
   if (!values.text.trim()) {
     errors.text = "Escribí una descripción";
   }
+
+  if (values.photos.length > MAX_POST_PHOTOS) {
+    errors.photos = "Podés adjuntar hasta 4 fotos";
+  } else if (values.photos.length > 0) {
+    const selectedIds = values.recipients
+      .filter((recipient) => recipient !== "room")
+      .map((recipient) => recipient.slice("kid:".length));
+
+    const blocked = kids
+      .filter((kid) => selectedIds.includes(kid.id) && !kid.photoConsent)
+      .map((kid) => firstName(kid.name));
+
+    if (blocked.length > 0) {
+      const names = joinNames(blocked);
+      const verb = blocked.length > 1 ? "no tienen" : "no tiene";
+      errors.photos = `${names} ${verb} consentimiento de fotos. Quitá las fotos o cambiá los destinatarios.`;
+    }
+  }
+
   return errors;
 }
 
-/** "15:42" (hora local, 2 dígitos). */
-export function formatTime(date: Date): string {
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  return `${hours}:${minutes}`;
-}
+type DateParts = { year: number; month: number; day: number };
 
-/**
- * Construye la publicación en memoria a partir de un form ya validado.
- * Solo se llama si validateNewPost devolvió {}.
- */
-export function buildPost(
-  values: NewPostFormValues,
-  kids: Kid[],
-  now: Date,
-): Post {
-  const selectedKids = values.recipients
-    .filter((recipient) => recipient !== "room")
-    .map((recipient) =>
-      kids.find((item) => `kid:${item.id}` === recipient),
-    )
-    .filter((kid): kid is Kid => Boolean(kid));
-  const kid = selectedKids[0];
+function tzDateParts(date: Date, timeZone: string): DateParts {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+
+  const value = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((part) => part.type === type)?.value);
 
   return {
-    id: `post-${now.getTime()}`,
-    author: kid
-      ? {
-          name: joinNames(selectedKids.map(firstName)),
-          initial: kid.initial,
-          avatarBg: kid.avatarBg,
-          avatarText: kid.avatarText,
-        }
-      : { announcement: true },
-    time: formatTime(now),
-    meta: "publicado por vos",
-    recipient: recipientLabel(values.recipients, kids),
-    chip: values.type,
-    text: values.text.trim(),
-    photos: values.photos.length ? values.photos : undefined,
-    likes: 0,
-    comments: 0,
+    year: value("year"),
+    month: value("month"),
+    day: value("day"),
   };
+}
+
+function sameDay(a: DateParts, b: DateParts): boolean {
+  return a.year === b.year && a.month === b.month && a.day === b.day;
+}
+
+function previousDay(parts: DateParts): DateParts {
+  const date = new Date(
+    Date.UTC(parts.year, parts.month - 1, parts.day, 12),
+  );
+  date.setUTCDate(date.getUTCDate() - 1);
+  return {
+    year: date.getUTCFullYear(),
+    month: date.getUTCMonth() + 1,
+    day: date.getUTCDate(),
+  };
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/** "14:20" en la timezone del daycare. */
+export function formatPostTime(iso: string, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(iso));
+
+  const hour = parts.find((part) => part.type === "hour")?.value ?? "00";
+  const minute = parts.find((part) => part.type === "minute")?.value ?? "00";
+  return `${hour}:${minute}`;
+}
+
+/** "2026-12-03" en la timezone del daycare. */
+export function dayKey(iso: string, timeZone: string): string {
+  const parts = tzDateParts(new Date(iso), timeZone);
+  return `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)}`;
+}
+
+/** "HOY" | "AYER" | "12 NOV" en la timezone del daycare. */
+export function dayLabel(iso: string, timeZone: string, now: Date): string {
+  const target = tzDateParts(new Date(iso), timeZone);
+  const today = tzDateParts(now, timeZone);
+
+  if (sameDay(target, today)) return "HOY";
+  if (sameDay(target, previousDay(today))) return "AYER";
+
+  return `${target.day} ${MONTHS_UPPER[target.month - 1]}`;
+}
+
+/** Agrupa por día conservando el orden recibido (más nuevos primero). */
+export function groupPostsByDay(
+  posts: FeedPost[],
+  timeZone: string,
+  now: Date,
+): FeedPostGroup[] {
+  const groups: FeedPostGroup[] = [];
+  const byKey = new Map<string, FeedPostGroup>();
+
+  for (const post of posts) {
+    const key = dayKey(post.publishedAt, timeZone);
+    let group = byKey.get(key);
+
+    if (!group) {
+      group = {
+        label: dayLabel(post.publishedAt, timeZone, now),
+        posts: [],
+      };
+      byKey.set(key, group);
+      groups.push(group);
+    }
+
+    group.posts.push(post);
+  }
+
+  return groups;
 }

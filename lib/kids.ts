@@ -124,7 +124,7 @@ export function formatMonthYear(isoDate: string): string {
 /**
  * Hash determinístico del UUID para elegir el avatar sin persistir cosmética.
  */
-function avatarForId(id: string): (typeof AVATAR_ROTATION)[number] {
+export function avatarForId(id: string): (typeof AVATAR_ROTATION)[number] {
   let hash = 0;
   for (let index = 0; index < id.length; index++) {
     hash = (hash * 31 + id.charCodeAt(index)) >>> 0;

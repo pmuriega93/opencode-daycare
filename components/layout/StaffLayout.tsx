@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { connection } from "next/server";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { getCurrentProfile } from "@/lib/auth-server";
+import { getComposerData } from "@/lib/posts-server";
 
 type StaffLayoutProps = {
   active: string;
@@ -14,10 +15,18 @@ async function ProfileLayout({ active, children }: StaffLayoutProps) {
   // prerender evalúe el subtree con valores inestables (p. ej. `Date.now()`).
   await connection();
 
-  const profile = await getCurrentProfile();
+  const [profile, composer] = await Promise.all([
+    getCurrentProfile(),
+    getComposerData(),
+  ]);
 
   return (
-    <AppLayout active={active} profile={profile}>
+    <AppLayout
+      active={active}
+      profile={profile}
+      composer={composer}
+      daycareId={profile.daycareId}
+    >
       {children}
     </AppLayout>
   );
@@ -32,7 +41,12 @@ export function StaffLayout({ active, children }: StaffLayoutProps) {
   return (
     <Suspense
       fallback={
-        <AppLayout active={active} profile={null}>
+        <AppLayout
+          active={active}
+          profile={null}
+          composer={null}
+          daycareId={null}
+        >
           {children}
         </AppLayout>
       }

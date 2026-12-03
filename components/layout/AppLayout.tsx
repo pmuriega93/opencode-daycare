@@ -8,14 +8,23 @@ import { Drawer } from "@/components/layout/Drawer";
 import { CreatePostDialog } from "@/components/feed/CreatePostDialog";
 import { useFeed } from "@/components/feed/FeedProvider";
 import type { AuthProfile } from "@/lib/types/auth";
+import type { ComposerData } from "@/lib/types/feed";
 
 type AppLayoutProps = {
   active: string;
   profile: AuthProfile | null;
+  composer: ComposerData | null;
+  daycareId: string | null;
   children: ReactNode;
 };
 
-export function AppLayout({ active, profile, children }: AppLayoutProps) {
+export function AppLayout({
+  active,
+  profile,
+  composer,
+  daycareId,
+  children,
+}: AppLayoutProps) {
   const [open, setOpen] = useState(false);
   const { openComposer } = useFeed();
 
@@ -40,7 +49,7 @@ export function AppLayout({ active, profile, children }: AppLayoutProps) {
           {children}
         </main>
       </div>
-      <CreatePostDialog />
+      <CreatePostDialog composer={composer} daycareId={daycareId} />
     </div>
   );
 }
