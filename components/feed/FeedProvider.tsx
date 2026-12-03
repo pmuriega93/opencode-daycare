@@ -9,12 +9,8 @@ import {
   type ReactNode,
 } from "react";
 import { Toast } from "@/components/ui/Toast";
-import { posts as mockPosts } from "@/lib/mocks/feed";
-import type { Post } from "@/lib/types/feed";
 
 type FeedContextValue = {
-  posts: Post[];
-  addPost: (post: Post) => void;
   isComposerOpen: boolean;
   openComposer: () => void;
   closeComposer: () => void;
@@ -25,14 +21,8 @@ type FeedContextValue = {
 const FeedContext = createContext<FeedContextValue | null>(null);
 
 export function FeedProvider({ children }: { children: ReactNode }) {
-  // Publicaciones en memoria: se pierden al recargar (por diseño, SPEC 06).
-  const [posts, setPosts] = useState<Post[]>(mockPosts);
   const [isComposerOpen, setComposerOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-
-  const addPost = useCallback((post: Post) => {
-    setPosts((prev) => [post, ...prev]);
-  }, []);
 
   const openComposer = useCallback(() => setComposerOpen(true), []);
   const closeComposer = useCallback(() => setComposerOpen(false), []);
@@ -41,23 +31,13 @@ export function FeedProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(
     () => ({
-      posts,
-      addPost,
       isComposerOpen,
       openComposer,
       closeComposer,
       toast,
       notify,
     }),
-    [
-      posts,
-      addPost,
-      isComposerOpen,
-      openComposer,
-      closeComposer,
-      toast,
-      notify,
-    ],
+    [isComposerOpen, openComposer, closeComposer, toast, notify],
   );
 
   return (

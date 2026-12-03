@@ -1,9 +1,12 @@
 export type UserRole = "staff" | "parent" | "admin";
 
 export type AuthProfile = {
+  id: string;
   fullName: string;
   role: UserRole;
+  daycareId: string | null;
   daycareName: string | null;
+  timezone: string;
 };
 
 export type LoginState = { error: string | null };
