@@ -21,11 +21,13 @@ Este proyecto usa **migraciones SQL imperativas** versionadas en `supabase/migra
 - **RPC `public.create_post` (SPEC 12)**: `SECURITY INVOKER`, `search_path = ''`, solo `authenticated`. Valida autor/sala, body, ≤4 fotos, niños activos de la sala, `photo_consent` de los niños etiquetados y prefijo `{daycare_id}/{post_id}/` de cada path; inserta post + niños + fotos en una transacción. Cualquier error revierte las tres inserciones.
 - **Storage `post-photos` (SPEC 12)**: bucket **privado** (8 MB, `image/jpeg|png|webp`) con políticas `post_photos_objects_select/insert/delete` en `storage.objects`: el primer folder del path debe ser el `daycare_id` del staff. El browser sube el JPEG reencodeado (lado mayor ≤1600 px, sin EXIF) con la sesión del staff; el server firma URLs de 1 h con `createSignedUrls` y nunca usa `getPublicUrl()`.
 - **Seeds de SPEC 12**: 3 posts de Caro en Soles (2 con Mateo, 1 anuncio sin niños), 0 fotos, idempotentes (`on conflict (id) do nothing`).
-- **El alta de padres sale del flujo de activación (SPEC 11)**: no hay seeds de `parent_children` ni de `invitations`. El primer padre nace al canjear un código en `/activate-account`.
+- **El alta real de padres sale del flujo de activación (SPEC 11)**: las invitaciones no tienen seeds y cualquier padre nuevo nace al canjear un código en `/activate-account`. SPEC 13 agrega además un padre demo fijo para probar el lado familia sin pasar por ese flujo.
 - Enums: `public.user_role` = `staff`, `parent`, `admin`; `public.user_status` = `pending`, `active`; `public.child_status` = `active`, `archived`; `public.relationship_type` = `mother`, `father`, `guardian`; `public.invitation_status` = `pending`, `accepted`, `expired`, `cancelled`; `public.post_type` = `meal`, `nap`, `activity`, `achievement`, `mood`, `photo`, `announcement`. `daycare_id` es nullable y `active` exige `daycare_id` (check `users_active_requires_daycare`).
 - `public.handle_new_user()` (`SECURITY DEFINER`, `search_path = ''`) corre `AFTER INSERT ... FOR EACH ROW` sobre `auth.users` con el trigger `on_auth_user_created`. Lee `role` y `daycare_id` **solo** de `raw_app_meta_data` (lo escribe `service_role`); `full_name` cae en cascada a `raw_user_meta_data`. Sin `daycare_id` el perfil queda `pending`; con `daycare_id`, `active`. Si el rol es `staff`/`admin` y falta `daycare_id`, el insert falla. La función no es ejecutable por `public`, `anon` ni `authenticated`.
 - `public.guard_user_privileged_columns()` es un trigger `BEFORE UPDATE` que revierte `role`, `status` y `daycare_id` cuando un usuario edita su propio perfil. `service_role` (sin `auth.uid()`) no se ve afectado.
 - **Usuario staff demo**: `caro@opendaycare.com` / `opendaycare123`, perfil `Caro Giménez`, rol `staff`, status `active`, UUID `22222222-2222-4222-8222-222222222222`, ligado a "Guardería Sala Soles". La migración `seed_staff_user` crea `auth.users` + `auth.identities` y es idempotente (si el email ya existe, no hace nada). La password es de demo y queda en git a propósito.
+- **Usuario padre demo (SPEC 13)**: `lucia.fernandez@gmail.com` / `opendaycare123`, perfil `Lucía Fernández`, rol `parent`, status `active`, UUID `55555555-5555-4555-8555-555555555501`, ligada a "Guardería Sala Soles" y a Mateo Fernández (`44444444-4444-4444-8444-444444444401`) como `mother`. La migración `seed_demo_parent_user` crea `auth.users` + `auth.identities` (con `role` y `daycare_id` en `app_metadata`), deja que `handle_new_user` cree el perfil, lo repara con `insert … on conflict (id) do update` y crea el vínculo con `on conflict (parent_id, child_id) do nothing`; es idempotente y reparable. La password es de demo.
+- **Políticas que cubren al padre demo**: `users_select_own`, `daycares_select_own`, `parent_children_select_own` y `children_select_linked_parent` le dejan leer su perfil, su guardería, su vínculo y solo Mateo. No hay política de lectura de `posts` para `parent`, así que `GET /rest/v1/posts` con su JWT devuelve 0 filas hasta la spec del feed de familia.
 - **La app usa este usuario para el login real (SPEC 09)**: `signIn` (Server Action) llama `supabase.auth.signInWithPassword`, la sesión se guarda en cookies vía `@supabase/ssr`, `proxy.ts` protege las rutas y `getCurrentProfile()` lee `public.users`/`public.daycares` con RLS para el sidebar. SPEC 09 no agrega migraciones ni cambios de schema.
 - La migración `seed_initial_daycare` inserta la guardería demo con UUID fijo `11111111-1111-4111-8111-111111111111`. Las specs siguientes lo usan como `daycare_id`.
 - `public.set_updated_at()` es la función reutilizable para `updated_at`; cada tabla nueva la engancha con un trigger `BEFORE UPDATE ... FOR EACH ROW`.
@@ -46,6 +48,31 @@ select version, name, statements
 from supabase_migrations.schema_migrations
 order by version;
 ```
+
+## Verificación del padre demo (SPEC 13)
+
+Con SQL (rol de migración o `service_role`):
+
+```sql
+select id, role, status, daycare_id, full_name
+from public.users
+where id = '55555555-5555-4555-8555-555555555501';
+-- parent | active | 11111111-1111-4111-8111-111111111111 | Lucía Fernández
+
+select parent_id, child_id, relationship
+from public.parent_children
+where parent_id = '55555555-5555-4555-8555-555555555501';
+-- 55555555-…-5501 | 44444444-…-4401 | mother
+```
+
+Con la publishable key y el JWT del padre (sin `service_role`):
+
+1. `POST /auth/v1/token?grant_type=password` con `lucia.fernandez@gmail.com` / `opendaycare123` devuelve `access_token`.
+2. `GET /rest/v1/users?select=role,status,full_name` → `parent`, `active`, Lucía Fernández.
+3. `GET /rest/v1/daycares?select=name` → "Guardería Sala Soles"; `GET /rest/v1/children?select=id,full_name` → solo Mateo; `GET /rest/v1/parent_children` → 1 fila.
+4. `GET /rest/v1/posts` → `[]` (todavía no hay política de lectura de `posts` para `parent`).
+
+Reejecutar el bloque `do $$ … $$` de `seed_demo_parent_user` no duplica filas (1 en `auth.users`, 1 identidad `email`, 1 perfil y 1 vínculo).
 
 ## Reglas
 
@@ -89,7 +116,8 @@ supabase/
     ├── 20261203180809_add_posts_rls.sql
     ├── 20261203181148_create_create_post_function.sql
     ├── 20261203181307_create_post_photos_bucket.sql
-    └── 20261203181642_seed_posts.sql
+    ├── 20261203181642_seed_posts.sql
+    └── 20261204125233_seed_demo_parent_user.sql
 ```
 
 `config.toml` y `.gitignore` los generó `npx supabase init`. El `project_id` local es solo para el CLI; el proyecto remoto se identifica por el ref.
